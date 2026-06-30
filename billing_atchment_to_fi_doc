@@ -1,0 +1,77 @@
+  METHOD billing_atchment_to_fi_doc.
+*&---------------------------------------------------------------------*
+* Author           : Nikam,Mahesh 
+* Description      : Enhancement_Invoice image attachment
+*----------------------------------------------------------------------*
+    CONSTANTS:lc_vbrk     TYPE saeanwdid VALUE 'VBRK',
+              lc_obj      TYPE saeobjart VALUE 'ZSDOINVOIC',
+              lc_sap_obj  TYPE toaom-sap_object VALUE 'BKPF',
+              lc_ar_obj   TYPE toaom-ar_object VALUE 'ZFIIINVOIC',
+              lc_doc_type TYPE toadv-doc_type VALUE 'PDF'.
+
+    TYPES: BEGIN OF lty_toa01,
+             sap_object TYPE saeanwdid,
+             object_id  TYPE saeobjid,
+             archiv_id  TYPE saearchivi,
+             arc_doc_id TYPE saeardoid,
+           END OF lty_toa01.
+    DATA:lt_toa01        TYPE TABLE OF lty_toa01,
+         ls_toa01        TYPE lty_toa01,
+         lv_obj_id       TYPE saeobjid,
+         lv_billingnum   TYPE vbrk-vbeln,
+         lv_billingtype  TYPE fkart,
+         
+
+    IF it_bkpf IS INITIAL.
+      RETURN.
+    ENDIF.
+
+
+    DATA(ls_bkpf) = VALUE #( it_bkpf[ 1 ] OPTIONAL )  .
+
+    lv_billingnum = CONV #( ls_bkpf-xblnr ) .
+    lv_billingnum = |{ lv_billingnum ALPHA = IN }|.
+
+    SELECT SINGLE billingdocumenttype INTO @lv_billingtype "#EC CI_SEL_NESTED or "#EC CI_SROFC_NESTED
+         FROM i_billingdocumentbasic
+         WHERE billingdocument = @lv_billingnum.
+    IF sy-subrc = 0.
+
+        CONCATENATE lv_billingnum '%' INTO lv_obj_id.
+        "Fetch Latest Billing output data from TOA01
+        SELECT  sap_object object_id archiv_id arc_doc_id "#EC CI_SEL_NESTED or "#EC CI_SROFC_NESTED
+          FROM toa01
+          INTO TABLE lt_toa01 UP TO 1 ROWS
+          WHERE sap_object = lc_vbrk
+            AND ar_object = lc_obj
+            AND object_id LIKE lv_obj_id
+          ORDER BY object_id DESCENDING.
+        IF sy-subrc EQ 0.
+          READ TABLE lt_toa01 INTO ls_toa01 INDEX 1.
+          IF sy-subrc EQ 0.
+            CLEAR lv_obj_id.
+            CONCATENATE ls_bkpf-bukrs ls_bkpf-belnr ls_bkpf-gjahr INTO lv_obj_id.
+            "Archive object
+**Insert Archived Billing document into Accounting Document
+            CALL FUNCTION 'ARCHIV_CONNECTION_INSERT'  "#EC CI_SUBRC
+              EXPORTING
+                archiv_id             = ls_toa01-archiv_id
+                arc_doc_id            = ls_toa01-arc_doc_id
+                ar_object             = lc_ar_obj
+                object_id             = lv_obj_id
+                sap_object            = lc_sap_obj "'BKPF'
+                doc_type              = lc_doc_type
+                creator               = sy-uname
+              EXCEPTIONS
+                error_connectiontable = 1
+                OTHERS                = 2.
+            IF sy-subrc EQ 0 .
+              CALL FUNCTION 'STATUS_UPDATE_TASK_TRIGGER'.
+            ENDIF.
+          ENDIF.
+        ENDIF.
+
+    ENDIF.
+    CLEAR: lt_toa01, lv_obj_id, ls_toa01, lv_billingnum.
+
+  ENDMETHOD.
